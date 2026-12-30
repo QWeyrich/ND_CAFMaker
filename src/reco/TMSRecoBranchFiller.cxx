@@ -308,7 +308,7 @@ namespace cafmaker
 
           // Track info
           track.len_cm    = (_TrackLength[j]>0.0) ? _TrackLength[j] : 0.0; // fixme: this is actually an areal density in g/cm^2, not a length;  fixme: idk why we have negatives
-          track.len_gcm2  = (_TrackArealDensity[j]>0.0) ? _TrackArealDensity[j] : 0.0; // idk why we have negatives // No longer dividing by 10
+          track.len_gcm2  = (_TrackArealDensity[j]>0.0) ? _TrackArealDensity[j] : 0.0; // TrackArealDensity is already in g/cm^2;  fixme: idk why we have negatives
           track.qual      = _Occupancy[j]; // TODO: Apparently this is a "track quality", nominally (hits in track)/(total hits)
           track.Evis      = _TrackEnergyDeposit[j];
 
