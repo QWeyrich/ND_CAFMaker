@@ -249,27 +249,42 @@ namespace cafmaker
       joint_track.Evis = lar_track->Evis + tms_track.Evis;
       joint_track.charge = tms_track.charge;
       joint_track.part = lar_track->part;        // Joint track inherits LAr track's reco particle ID
+      // Truth for the joint track is the union of the true particles matched to its LAr and TMS parts.
+      // Each truthOverlap entry is the value from the detector its particle was taken from
+      // (LAr, if the particle is matched in both),
+      // so these are NOT fractions of the whole joint track.
+      // To get each part's own truth, look up the constituent tracks using larid and tmsid.
       joint_track.truth = lar_track->truth;
       joint_track.truthOverlap = lar_track->truthOverlap;
-      const std::vector<caf::TrueParticleID> TMS_truth = tms_track.truth;
-      if (TMS_truth.size() == 1) {
-        joint_track.truth.push_back(TMS_truth[0]);
-        joint_track.truthOverlap.push_back(NAN); // Right now, TMS track truth field only contains the primary particle, so tms_track->truth.size should be 1 and tms_track->truthOverlap should be empty
+
+      // An empty tms_track.truth is allowed: the TMS filler leaves it empty when it can't verify the match.
+      // An empty tms_track.truthOverlap means the TMS reco doesn't provide overlaps.
+      // If it does provide them, there must be one per true particle.
+      if (!tms_track.truthOverlap.empty() && tms_track.truthOverlap.size() != tms_track.truth.size())
+      {
+        LOG.FATAL() << "TMS track has " << tms_track.truth.size() << " truth entries but "
+                    << tms_track.truthOverlap.size() << " overlaps (TMS ixn " << tmsid.ixn << ", idx " << tmsid.idx << ")\n";
+        throw std::runtime_error("NDLArTMSUniqueMatchRecoFiller::Create_matches(): TMS track truth and truthOverlap sizes differ");
       }
-      else if (TMS_truth.size() > 1) { // We expect at some point in the future the TMS track truth field will contain secondaries like the LAr track does. This handles that eventuality
-        if (TMS_truth.size() != tms_track.truthOverlap.size()) { // This shouldn't happen. If tms_track->truthOverlap is nonempty, it must be the same length as tms_track->truth
-          LOG.FATAL() << "Error: tms_track->truth and tms_track->truthOverlap are not the same size for TMS ixn " << tmsid.ixn << " idx " << tmsid.idx << "\n";
-          throw std::runtime_error("NDLArTMSUniqueMatchRecoFiller::Create_matches(): TMS track truth and truthOverlap incompatible"); 
-        }
-        else { // Provided the TMS track has a sensible truth and truthOverlap, this will append both to the one for the joint_track. Once the TMS tracks start storing secondaries, truthOverlap for a joint track
-               // sum to 2 instead of 1. You can tell when the truth vector starts counting TMS contributions instead of LAr contributions because the cumulative sum of truthOverlap will exceed 1
-          joint_track.truthOverlap.insert(joint_track.truthOverlap.end(), tms_track.truthOverlap.begin(), tms_track.truthOverlap.end());
-          joint_track.truth.insert(joint_track.truth.end(), tms_track.truth.begin(), tms_track.truth.end());
-        }
-      }
-      else { // This will only happen if the TMS track has an empty truth vector, which should not happen
-        LOG.FATAL() << "Error: tms_track.truth is empty for TMS ixn " << tmsid.ixn << " idx " << tmsid.idx << "\n";
-        throw std::runtime_error("NDLArTMSUniqueMatchRecoFiller::Create_matches(): TMS track truth empty");
+
+      for (std::size_t i = 0; i < tms_track.truth.size(); ++i)
+      {
+        // Skip particles already included from the LAr track.
+        // G4IDs are only unique within one interaction, so the interaction must match too.
+        const caf::SRTrueParticle * tmsPart = FindParticle(sr.mc, tms_track.truth[i]);
+        const bool inLAr = tmsPart && std::any_of(lar_track->truth.begin(), lar_track->truth.end(),
+                                                  [&sr, tmsPart](const caf::TrueParticleID & id)
+                                                  {
+                                                    const caf::SRTrueParticle * larPart = FindParticle(sr.mc, id);
+                                                    return larPart
+                                                           && larPart->interaction_id == tmsPart->interaction_id
+                                                           && larPart->G4ID == tmsPart->G4ID;
+                                                  });
+        if (inLAr)
+          continue;
+
+        joint_track.truth.push_back(tms_track.truth[i]);
+        joint_track.truthOverlap.push_back(tms_track.truthOverlap.empty() ? NAN : tms_track.truthOverlap[i]);
       }
       // TODO: The following values pertain to the dead region between LAr and TMS. They may not remain accurate as geometry changes. Long-term solution is to directly query the geometry file instead
       float gap_dist = sqrt(pow(tms_track.start.x - lar_track->end.x,2)+pow(tms_track.start.y - lar_track->end.y,2)+pow(tms_track.start.z - lar_track->end.z,2));
